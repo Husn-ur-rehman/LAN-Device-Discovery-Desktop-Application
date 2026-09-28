@@ -1,2 +1,28 @@
 *.docx
 *.tmp
+
+# Python bytecode / caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Build output and binaries (PyInstaller etc.)
+build/
+dist/
+*.spec
+*.exe
+*.dll
+*.pyd
+*.so
+*.egg-info/
+
+# Runtime data written by the scanner
+known_devices.json
+known_devices.json.tmp
+*.pcap
+*.pcapng
