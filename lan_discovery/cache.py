@@ -11,7 +11,6 @@ CACHE_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 
 
 # ---------- Known-device cache ----------
-#cache
 def load_cache(path=CACHE_FILE):
     try:
         with open(path, encoding="utf-8") as f:
@@ -20,7 +19,7 @@ def load_cache(path=CACHE_FILE):
     except (OSError, ValueError):
         return {}
 
-#cache
+
 def update_cache(cache, devices):
     now = int(time.time())
     for device in devices:
@@ -44,7 +43,7 @@ def update_cache(cache, devices):
             rec["vendor_class"] = dhcp["vendor_class"]
     return cache
 
-#cache
+
 def save_cache(cache, path=CACHE_FILE):
     tmp = path + ".tmp"
     try:

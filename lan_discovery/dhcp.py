@@ -3,7 +3,7 @@ Passive DHCP listener: a background thread that watches client DHCP packets
 (Discover / Request / Inform) and records what each client says about itself.
 
 Clients only send DHCP when they join the network or renew their lease, so this
-is most useful when left running (see --watch in testing_02.py). Whatever it has
+is most useful when left running (see --watch in __main__.py). Whatever it has
 learned is merged into the device list with merge_into_devices().
 """
 

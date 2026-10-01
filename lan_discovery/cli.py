@@ -5,10 +5,8 @@ import json
 import time
 import argparse
 
-logging.getLogger("scapy.loading").setLevel(logging.ERROR)
 
 from scapy.all import conf
-
 from .cache import load_cache, save_cache, update_cache
 from .privileges import check_admin, relaunch_as_admin
 from .dhcp import start_dhcp_listener  
@@ -17,12 +15,10 @@ from .network import get_local_network, MAX_HOSTS
 
 
 # ---------- Output ----------
-#cli
 def _cut(text, width):
     text = text or ""
     return text if len(text) < width else text[:width - 4] + "..."
 
-#cli
 def print_table(devices):
     width = 124
     print("\n" + "=" * width)
@@ -43,7 +39,7 @@ def print_table(devices):
     private = sum(d["private_mac"] for d in devices)
     print(f"[*] Total active devices found: {len(devices)} ({private} with a private/randomised MAC)")
 
-#cli
+
 def parse_args():
     p = argparse.ArgumentParser(description="Discover devices on the local network.")
     p.add_argument("--iface", help='adapter name or description, e.g. "Wi-Fi" (default: adapter with the default route)')
@@ -59,7 +55,7 @@ def parse_args():
     p.add_argument("--elevated", metavar="DIR", help=argparse.SUPPRESS)
     return p.parse_args()
 
-#cli
+
 def main():
     args = parse_args()
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,

@@ -1,13 +1,10 @@
 import logging
 import sys
 
-from lan_discovery.cli import main
-#every module will need it
+from .cli import main
 log = logging.getLogger("lan_discovery")
 
 
-
-# this becomes __main__.py 
 if __name__ == "__main__":
     try:
         main()

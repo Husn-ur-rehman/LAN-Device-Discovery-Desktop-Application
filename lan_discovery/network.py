@@ -4,10 +4,6 @@ import socket
 import struct
 
 from collections import namedtuple
-
-
-logging.getLogger("scapy.loading").setLevel(logging.ERROR)
-
 from scapy.all import conf
 
 log = logging.getLogger("lan_discovery")
@@ -119,7 +115,7 @@ def get_local_network(adapter=None, force_range=False):
 
 
 #(use in arp and os_neighbour_cache)
-def _in_network(ip, network):
+def in_network(ip, network):
     try:
         return ipaddress.IPv4Address(ip) in network
     except ValueError:

@@ -5,19 +5,14 @@ import socket
 import struct
 import subprocess
 import threading
+
 from concurrent.futures import ThreadPoolExecutor
-
-
-logging.getLogger("scapy.loading").setLevel(logging.ERROR)
-
 from scapy.all import ARP, Ether, srp, AsyncSniffer
-
-from .network import _in_network
+from .network import in_network
 
 log = logging.getLogger("lan_discovery")
 
 # ---------- Discovery ----------
-#arp
 class PassiveArp:
     """Records every ARP packet seen while scanning. Catches devices that miss the sweep but talk anyway."""
 
@@ -31,7 +26,7 @@ class PassiveArp:
         if ARP not in pkt:
             return
         ip, mac = pkt[ARP].psrc, pkt[ARP].hwsrc.upper()
-        if ip in ("0.0.0.0", self.net.local_ip) or not _in_network(ip, self.net.network):
+        if ip in ("0.0.0.0", self.net.local_ip) or not in_network(ip, self.net.network):
             return
         with self.lock:
             macs = self.seen.setdefault(ip, [])
@@ -55,7 +50,6 @@ class PassiveArp:
         with self.lock:
             return {ip: list(macs) for ip, macs in self.seen.items()}
 
-#arp
 def os_neighbor_cache(network):
     """IP -> MAC from the OS ARP cache (`arp -a`), limited to the scanned network."""
     try:
@@ -66,11 +60,10 @@ def os_neighbor_cache(network):
     pattern = r"(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F]{2}(?:[-:][0-9a-fA-F]{2}){5})"
     for ip, mac in re.findall(pattern, out):
         mac = mac.replace("-", ":").upper()
-        if _in_network(ip, network) and mac != "FF:FF:FF:FF:FF:FF" and not mac.startswith("01:00:5E"):
+        if in_network(ip, network) and mac != "FF:FF:FF:FF:FF:FF" and not mac.startswith("01:00:5E"):
             found[ip] = mac
     return found
 
-#arp
 def arp_sweep(net, passes=3, timeout=2.0, known=None):
     """
     Broadcast ARP sweep, repeated for addresses that haven't answered yet (sleeping
@@ -98,7 +91,7 @@ def arp_sweep(net, passes=3, timeout=2.0, known=None):
         record(answered)
 
     unicast = [Ether(dst=mac) / ARP(pdst=ip) for ip, mac in (known or {}).items()
-               if ip not in found and ip != net.local_ip and _in_network(ip, net.network)]
+               if ip not in found and ip != net.local_ip and in_network(ip, net.network)]
     if unicast:
         log.info("Unicast ARP to %d previously seen device(s)", len(unicast))
         answered, _ = srp(unicast, iface=net.iface, timeout=timeout, verbose=False)
@@ -106,7 +99,6 @@ def arp_sweep(net, passes=3, timeout=2.0, known=None):
 
     return found
 
-#arp
 def sendarp_sweep(net, workers=128):
     """
     Npcap-free discovery for Windows: iphlpapi's SendARP makes the OS send the ARP
