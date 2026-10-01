@@ -20,6 +20,7 @@ logging.getLogger("scapy.loading").setLevel(logging.ERROR)
 
 from scapy.all import conf, ARP, Ether, srp, AsyncSniffer
 
+from lan_discovery.mac import is_private_mac, vendor_for
 from lan_discovery.resolvers import hostname_resolvers
 from lan_discovery.dhcp import start_dhcp_listener, get_record_for_mac, snapshot_records, os_hint
 
@@ -165,19 +166,7 @@ def get_local_network(adapter=None, force_range=False):
 
 # ---------- MAC helpers ----------
 #mac
-def is_private_mac(mac):
-    """Locally administered bit set: a randomised MAC (iOS/Android/Windows private address)."""
-    return bool(int(mac[:2], 16) & 0x02)
 
-#resolvers/vendor
-def vendor_for(mac):
-    if is_private_mac(mac):
-        return None
-    try:
-        vendor = conf.manufdb._get_manuf(mac)
-    except Exception:
-        return None
-    return vendor if vendor and vendor.upper() != mac.upper() else None
 
 #network (lowest module ) (use in arp and os_neighbour_cache)
 def _in_network(ip, network):
