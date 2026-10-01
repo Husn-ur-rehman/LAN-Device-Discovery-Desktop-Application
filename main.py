@@ -14,26 +14,32 @@ import time
 from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
 
+#network or __innit__.py
 # Scapy warns at import time when Npcap is missing; main() explains that itself.
 logging.getLogger("scapy.loading").setLevel(logging.ERROR)
 
 from scapy.all import conf, ARP, Ether, srp, AsyncSniffer
 
-import hostname_resolvers
-from DHCP_Listener import start_dhcp_listener, get_record_for_mac, snapshot_records, os_hint
+from lan_discovery.resolvers import hostname_resolvers
+from lan_discovery.dhcp import start_dhcp_listener, get_record_for_mac, snapshot_records, os_hint
 
+#every module will need it
 log = logging.getLogger("lan_discovery")
 
+#cache
 CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "known_devices.json")
+#network
 MAX_HOSTS = 4094  # don't sweep anything bigger than a /20 unless --force-range is given
 
 # Adapters that carry an IP but are never the LAN we want to scan.
+#network
 SKIP_ADAPTER_WORDS = ("virtual", "direct", "filter", "miniport", "loopback", "pseudo",
                       "tunnel", "teredo", "bluetooth", "vpn", "hyper-v", "vmware", "virtualbox")
 
+#network
 NetInfo = namedtuple("NetInfo", "iface local_ip netmask network gateway")
 
-
+#privileges
 def check_admin():
     """Ensure the script is running with elevated privileges."""
     if os.name == "nt":
@@ -43,13 +49,13 @@ def check_admin():
             return False
     return os.geteuid() == 0
 
-
+#privileges
 def elevation_params():
     """Command line for the elevated copy: same script and arguments, plus where to continue from."""
     script = os.path.abspath(sys.argv[0])
     return subprocess.list2cmdline([script, *sys.argv[1:], f"--elevated={os.getcwd()}"])
 
-
+#privileges
 def relaunch_as_admin():
     """
     Re-run this script elevated in a new console window. Windows shows the UAC
@@ -60,13 +66,13 @@ def relaunch_as_admin():
 
 
 # ---------- Interface and subnet detection ----------
-
+#network
 def _same_dev(dev, iface):
     if not isinstance(dev, str):
         return getattr(dev, "network_name", None) == iface.network_name
     return dev in (iface.network_name, iface.name)
 
-
+#network
 def _iface_by_dev(dev):
     if not isinstance(dev, str):
         return dev
@@ -75,7 +81,7 @@ def _iface_by_dev(dev):
             return iface
     return None
 
-
+#network
 def _usable(iface):
     ip = getattr(iface, "ip", None)
     if not ip or ip.startswith(("127.", "169.254.", "0.")):
@@ -83,7 +89,7 @@ def _usable(iface):
     text = f"{iface.name} {iface.description}".lower()
     return not any(word in text for word in SKIP_ADAPTER_WORDS)
 
-
+#network
 def select_interface(adapter=None):
     """
     The adapter carrying the default route, or the usable adapter whose name or
@@ -114,7 +120,7 @@ def select_interface(adapter=None):
             return iface
     return matches[0]
 
-
+#network
 def _subnet_for(iface):
     """(netmask, gateway) for the adapter, from the routing table."""
     ip = iface.ip
@@ -140,7 +146,7 @@ def _subnet_for(iface):
         best_mask = 0xFFFFFF00
     return socket.inet_ntoa(struct.pack("!I", best_mask)), gateway
 
-
+#network
 def get_local_network(adapter=None, force_range=False):
     """Detect the interface, local IP, netmask, gateway and the subnet to scan."""
     iface = select_interface(adapter)
@@ -158,12 +164,12 @@ def get_local_network(adapter=None, force_range=False):
 
 
 # ---------- MAC helpers ----------
-
+#mac
 def is_private_mac(mac):
     """Locally administered bit set: a randomised MAC (iOS/Android/Windows private address)."""
     return bool(int(mac[:2], 16) & 0x02)
 
-
+#resolvers/vendor
 def vendor_for(mac):
     if is_private_mac(mac):
         return None
@@ -173,7 +179,7 @@ def vendor_for(mac):
         return None
     return vendor if vendor and vendor.upper() != mac.upper() else None
 
-
+#network (lowest module ) (use in arp and os_neighbour_cache)
 def _in_network(ip, network):
     try:
         return ipaddress.IPv4Address(ip) in network
@@ -182,7 +188,7 @@ def _in_network(ip, network):
 
 
 # ---------- Discovery ----------
-
+#arp
 class PassiveArp:
     """Records every ARP packet seen while scanning. Catches devices that miss the sweep but talk anyway."""
 
@@ -220,7 +226,7 @@ class PassiveArp:
         with self.lock:
             return {ip: list(macs) for ip, macs in self.seen.items()}
 
-
+#arp
 def os_neighbor_cache(network):
     """IP -> MAC from the OS ARP cache (`arp -a`), limited to the scanned network."""
     try:
@@ -235,7 +241,7 @@ def os_neighbor_cache(network):
             found[ip] = mac
     return found
 
-
+#arp
 def arp_sweep(net, passes=3, timeout=2.0, known=None):
     """
     Broadcast ARP sweep, repeated for addresses that haven't answered yet (sleeping
@@ -271,7 +277,7 @@ def arp_sweep(net, passes=3, timeout=2.0, known=None):
 
     return found
 
-
+#arp
 def sendarp_sweep(net, workers=128):
     """
     Npcap-free discovery for Windows: iphlpapi's SendARP makes the OS send the ARP
@@ -302,7 +308,7 @@ def sendarp_sweep(net, workers=128):
         replies = [r for r in pool.map(probe, targets) if r]
     return {ip: [mac] for ip, mac in replies}
 
-
+#scanner or resolver i think
 def _pick_hostname(sources, dhcp, cached):
     """Most trustworthy hostname first; falls back to friendly names, then the cache."""
     candidates = [
@@ -321,7 +327,7 @@ def _pick_hostname(sources, dhcp, cached):
             return name, source
     return "Unknown", "-"
 
-
+#scanner
 def _details(sources, dhcp):
     parts = []
     friendly = sources.get("ssdp", {}).get("friendly") or sources.get("mdns", {}).get("friendly")
@@ -331,7 +337,7 @@ def _details(sources, dhcp):
             parts.append(value)
     return parts
 
-
+#scanner
 def _previous_mac(device, cache):
     """A new private MAC whose hostname matches an older private MAC is probably the same device, rotated."""
     if device["mac"] in cache or not device["private_mac"] or device["hostname"] == "Unknown":
@@ -342,7 +348,7 @@ def _previous_mac(device, cache):
             return mac
     return None
 
-
+#scanner
 def scan_network(net, cache, passes=3, timeout=2.0, listen=0.0, use_pcap=True):
     """
     ARP discovery, then hostname resolution for everything found. With Npcap:
@@ -400,7 +406,7 @@ def scan_network(net, cache, passes=3, timeout=2.0, listen=0.0, use_pcap=True):
 
 
 # ---------- Known-device cache ----------
-
+#cache
 def load_cache(path=CACHE_FILE):
     try:
         with open(path, encoding="utf-8") as f:
@@ -409,7 +415,7 @@ def load_cache(path=CACHE_FILE):
     except (OSError, ValueError):
         return {}
 
-
+#cache
 def update_cache(cache, devices):
     now = int(time.time())
     for device in devices:
@@ -433,7 +439,7 @@ def update_cache(cache, devices):
             rec["vendor_class"] = dhcp["vendor_class"]
     return cache
 
-
+#cache
 def save_cache(cache, path=CACHE_FILE):
     tmp = path + ".tmp"
     try:
@@ -445,12 +451,12 @@ def save_cache(cache, path=CACHE_FILE):
 
 
 # ---------- Output ----------
-
+#cli
 def _cut(text, width):
     text = text or ""
     return text if len(text) < width else text[:width - 4] + "..."
 
-
+#cli
 def print_table(devices):
     width = 124
     print("\n" + "=" * width)
@@ -471,7 +477,7 @@ def print_table(devices):
     private = sum(d["private_mac"] for d in devices)
     print(f"[*] Total active devices found: {len(devices)} ({private} with a private/randomised MAC)")
 
-
+#cli
 def parse_args():
     p = argparse.ArgumentParser(description="Discover devices on the local network.")
     p.add_argument("--iface", help='adapter name or description, e.g. "Wi-Fi" (default: adapter with the default route)')
@@ -487,7 +493,7 @@ def parse_args():
     p.add_argument("--elevated", metavar="DIR", help=argparse.SUPPRESS)
     return p.parse_args()
 
-
+#cli
 def main():
     args = parse_args()
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
@@ -546,7 +552,7 @@ def main():
         print(f"\n[*] Next scan in {args.watch:.0f}s (Ctrl+C to stop)")
         time.sleep(args.watch)
 
-
+# this becomes __main__.py 
 if __name__ == "__main__":
     try:
         main()

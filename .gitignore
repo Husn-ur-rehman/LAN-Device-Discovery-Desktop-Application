@@ -24,5 +24,6 @@ dist/
 # Runtime data written by the scanner
 known_devices.json
 known_devices.json.tmp
+devices.json
 *.pcap
 *.pcapng
