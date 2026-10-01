@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lan-discovery"
+version = "0.1.0"
+description = "Discover devices on the local network and resolve their hostnames."
+requires-python = ">=3.9"
+dependencies = ["scapy"]
+
+[tool.setuptools]
+packages = ["lan_discovery", "lan_discovery.resolvers"]
