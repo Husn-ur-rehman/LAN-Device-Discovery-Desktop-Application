@@ -3,6 +3,7 @@ import re
 import socket
 import time
 import logging
+from collections import namedtuple
 
 _CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
@@ -10,6 +11,8 @@ RECV_BUF = 9000      # mDNS replies can exceed 1500 bytes; a short buffer drops 
 TYPE_A, TYPE_PTR, TYPE_TXT, TYPE_SRV = 1, 12, 16, 33
 
 LISTEN_WINDOW = 2.0  # seconds to collect replies
+
+ResolverContext = namedtuple("ResolverContext", "local_ip gateway")
 
 from scapy.layers.dns import DNS
 

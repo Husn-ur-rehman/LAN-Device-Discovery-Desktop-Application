@@ -35,12 +35,12 @@ def _fetch_upnp_description(url):
     return info or None
 
 
-def ssdp_resolve(ip_list, local_ip, window=LISTEN_WINDOW):
+def ssdp_resolve(ip_list, ctx, window=LISTEN_WINDOW):
     ip_set = set(ip_list)
     locations = {}
-    sock = _udp_socket(local_ip)
+    sock = _udp_socket(ctx.local_ip)
     try:
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(local_ip))
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(ctx.local_ip))
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
         for _ in range(2):
             sock.sendto(SSDP_SEARCH, SSDP_ADDR)

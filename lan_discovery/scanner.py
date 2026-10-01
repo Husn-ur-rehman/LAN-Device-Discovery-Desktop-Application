@@ -4,7 +4,7 @@ import time
 from .mac import is_private_mac, vendor_for
 from .arp import PassiveArp, arp_sweep, sendarp_sweep, os_neighbor_cache
 from .dhcp import get_record_for_mac, os_hint
-from .resolvers import hostname_resolvers
+from .resolvers import resolve_all
 
 
 def _pick_hostname(sources, dhcp, cached):
@@ -75,7 +75,7 @@ def scan_network(net, cache, passes=3, timeout=2.0, listen=0.0, use_pcap=True):
         found[net.local_ip] = [net.iface.mac.upper()]
 
     print(f"[*] Resolving hostnames for {len(found)} device(s) ...")
-    resolved = hostname_resolvers.resolve_all(list(found), net.local_ip, net.gateway)
+    resolved = resolve_all(list(found), net.local_ip, net.gateway)
 
     devices = []
     for ip, macs in found.items():

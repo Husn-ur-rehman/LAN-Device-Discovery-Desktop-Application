@@ -1,48 +1,16 @@
-"""
-Hostname resolvers.
-
-Each resolver sends its queries for every target IP in one batch over a plain UDP
-socket, listens for a fixed window and returns {ip: {...}}. They don't depend on
-each other, so resolve_all() runs them concurrently: total time is about one
-listen window instead of one timeout per device.
-
-    mDNS     reverse PTR + DNS-SD service browsing (Apple, Linux, Chromecast, printers)
-    NetBIOS  node status (Windows)
-    LLMNR    unicast reverse PTR (Windows)
-    DNS      reverse PTR sent straight to the gateway (routers that register DHCP names)
-    SSDP     UPnP friendlyName (TVs, media boxes, NAS, smart-home)
-    rDNS     OS resolver, only for whatever is still unresolved
-"""
-
-import ipaddress
-import logging
-import socket
-import struct
 import threading
+import socket
+import logging
 import time
-import urllib.request
-import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor, wait
-from urllib.parse import urlparse
 
-from .common_functions import _parse_dns, _records, clean_name, ip_from_ptr_name, _txt_dict, _udp_socket, _listen, ptr_name, _ptr_answer, is_placeholder_name
+from .common_functions import _parse_dns, _records, clean_name, ip_from_ptr_name, _txt_dict, _udp_socket, ptr_name, _listen
 from .common_functions import TYPE_A, TYPE_PTR, TYPE_SRV, TYPE_TXT, LISTEN_WINDOW
-from .ssdp import ssdp_resolve
 from scapy.layers.dns import DNS, DNSQR
 
 log = logging.getLogger(__name__)
 
 MDNS_GROUP = "224.0.0.251"
 MDNS_PORT = 5353
-LLMNR_PORT = 5355
-NETBIOS_PORT = 137
-DNS_PORT = 53
-
-
-
-
-
-
 
 # Service types that phones, TVs, speakers and printers commonly advertise.
 MDNS_SERVICE_TYPES = [
@@ -61,11 +29,6 @@ MDNS_SERVICE_TYPES = [
     "_hap._tcp.local",              # HomeKit accessories
     "_http._tcp.local",
 ]
-
-
-
-
-
 # ---------- mDNS ----------
 
 class _MdnsCollector:
@@ -186,9 +149,9 @@ def _send_mdns(sock, questions, per_packet=12):
         time.sleep(0.005)
 
 
-def mdns_resolve(ip_list, local_ip, window=LISTEN_WINDOW):
+def mdns_resolve(ip_list, ctx, window=LISTEN_WINDOW):
     collector = _MdnsCollector()
-    sock = _open_mdns_socket(local_ip)
+    sock = _open_mdns_socket(ctx.local_ip)
     try:
         questions = [(ptr_name(ip), TYPE_PTR) for ip in ip_list]
         questions += [(svc, TYPE_PTR) for svc in MDNS_SERVICE_TYPES]
@@ -206,176 +169,3 @@ def mdns_resolve(ip_list, local_ip, window=LISTEN_WINDOW):
         sock.close()
     return collector.results(set(ip_list))
 
-
-# ---------- NetBIOS ----------
-
-def build_nbstat_query(transaction_id):
-    """NetBIOS node-status request for the wildcard name '*' (what `nbtstat -A` sends)."""
-    raw_name = b"*" + b"\x00" * 15
-    encoded = bytes(c for b in raw_name for c in (0x41 + (b >> 4), 0x41 + (b & 0x0F)))
-    header = struct.pack(">HHHHHH", transaction_id & 0xFFFF, 0x0000, 1, 0, 0, 0)
-    return header + b"\x20" + encoded + b"\x00" + struct.pack(">HH", 0x0021, 0x0001)
-
-
-def parse_nbstat_response(data):
-    """
-    Return {"hostname", "workgroup"} from a node-status reply, or None.
-
-    Layout: 12-byte header, RR name (34 bytes, or a 2-byte pointer), type(2),
-    class(2), TTL(4), rdlength(2), NUM_NAMES(1), then 18-byte entries of
-    name(15) + suffix(1) + flags(2).
-    """
-    if len(data) < 12 + 2 + 10 + 1:
-        return None
-    pos = 12
-    if data[pos] & 0xC0 == 0xC0:
-        pos += 2
-    else:
-        while pos < len(data) and data[pos] != 0:
-            pos += data[pos] + 1
-        pos += 1
-    pos += 10
-    if pos >= len(data):
-        return None
-
-    num_names = data[pos]
-    pos += 1
-    host = group = None
-    for _ in range(num_names):
-        entry = data[pos:pos + 18]
-        if len(entry) < 18:
-            break
-        name = entry[:15].decode("ascii", errors="ignore").strip()
-        suffix = entry[15]
-        flags = struct.unpack(">H", entry[16:18])[0]
-        if suffix == 0x00:
-            if flags & 0x8000:
-                group = group or name
-            else:
-                host = host or name
-        pos += 18
-
-    if not host:
-        return None
-    return {"hostname": clean_name(host), "workgroup": clean_name(group)}
-
-
-def netbios_resolve(ip_list, local_ip, window=LISTEN_WINDOW):
-    results = {}
-    ip_set = set(ip_list)
-    sock = _udp_socket(local_ip)
-    try:
-        for idx, ip in enumerate(ip_list):
-            try:
-                sock.sendto(build_nbstat_query(idx), (ip, NETBIOS_PORT))
-            except OSError:
-                pass
-            time.sleep(0.001)
-
-        def handle(data, src_ip):
-            if src_ip in ip_set:
-                parsed = parse_nbstat_response(data)
-                if parsed:
-                    results[src_ip] = parsed
-
-        _listen(sock, window, handle)
-    finally:
-        sock.close()
-    return results
-
-
-# ---------- LLMNR / DNS (unicast reverse PTR) ----------
-
-def _unicast_ptr(ip_list, local_ip, server_for, window, rd):
-    results = {}
-    ip_set = set(ip_list)
-    sock = _udp_socket(local_ip)
-    try:
-        for idx, ip in enumerate(ip_list):
-            query = DNS(id=idx & 0xFFFF, rd=rd, qd=[DNSQR(qname=ptr_name(ip), qtype=TYPE_PTR)])
-            try:
-                sock.sendto(bytes(query), server_for(ip))
-            except OSError:
-                pass
-            time.sleep(0.001)
-
-        def handle(data, _src_ip):
-            answer = _ptr_answer(data)
-            if answer and answer[0] in ip_set:
-                results[answer[0]] = {"hostname": answer[1]}
-
-        _listen(sock, window, handle)
-    finally:
-        sock.close()
-    return results
-
-
-def llmnr_resolve(ip_list, local_ip, window=LISTEN_WINDOW):
-    """RFC 4795 requires reverse LLMNR queries to go unicast to the target itself."""
-    return _unicast_ptr(ip_list, local_ip, lambda ip: (ip, LLMNR_PORT), window, rd=0)
-
-
-def gateway_dns_resolve(ip_list, local_ip, gateway, window=LISTEN_WINDOW):
-    """Many home routers answer PTR queries with the hostname the client sent in DHCP."""
-    if not gateway:
-        return {}
-    return _unicast_ptr(ip_list, local_ip, lambda _ip: (gateway, DNS_PORT), window, rd=1)
-
-
-def system_rdns_resolve(ip_list, timeout=3.0):
-    """OS resolver, in parallel, with an overall deadline."""
-    results = {}
-
-    def lookup(ip):
-        try:
-            name = clean_name(socket.gethostbyaddr(ip)[0])
-            if not is_placeholder_name(name, ip):
-                results[ip] = {"hostname": name}
-        except OSError:
-            pass
-
-    if not ip_list:
-        return results
-    pool = ThreadPoolExecutor(max_workers=min(32, len(ip_list)))
-    futures = [pool.submit(lookup, ip) for ip in ip_list]
-    wait(futures, timeout=timeout)
-    pool.shutdown(wait=False, cancel_futures=True)
-    return dict(results)
-
-
-
-
-# ---------- orchestration ----------
-
-def resolve_all(ip_list, local_ip, gateway=None, window=LISTEN_WINDOW):
-    """
-    Run every resolver concurrently. Returns {ip: {source: info}} where source is
-    one of "mdns", "netbios", "llmnr", "dns", "ssdp", "rdns".
-    """
-    jobs = {
-        "mdns": lambda: mdns_resolve(ip_list, local_ip, window),
-        "netbios": lambda: netbios_resolve(ip_list, local_ip, window),
-        "llmnr": lambda: llmnr_resolve(ip_list, local_ip, window),
-        "dns": lambda: gateway_dns_resolve(ip_list, local_ip, gateway, window),
-        "ssdp": lambda: ssdp_resolve(ip_list, local_ip, window),
-    }
-    combined = {ip: {} for ip in ip_list}
-
-    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-        futures = {source: pool.submit(job) for source, job in jobs.items()}
-        for source, future in futures.items():
-            try:
-                found = future.result()
-            except Exception:
-                log.warning("%s resolver failed", source, exc_info=True)
-                continue
-            for ip, info in found.items():
-                if ip in combined and info:
-                    combined[ip][source] = info
-
-    unresolved = [ip for ip, sources in combined.items()
-                  if not any(info.get("hostname") for info in sources.values())]
-    for ip, info in system_rdns_resolve(unresolved).items():
-        combined[ip]["rdns"] = info
-
-    return combined
