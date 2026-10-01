@@ -15,9 +15,8 @@ def check_admin():
 
 
 def elevation_params():
-    """Command line for the elevated copy: same script and arguments, plus where to continue from."""
-    script = os.path.abspath(sys.argv[0])
-    return subprocess.list2cmdline([script, *sys.argv[1:], f"--elevated={os.getcwd()}"])
+    """Command line for the elevated copy: run the package again, plus where to continue from."""
+    return subprocess.list2cmdline(["-m", "lan_discovery", *sys.argv[1:], f"--elevated={os.getcwd()}"])
 
 
 def relaunch_as_admin():
