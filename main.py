@@ -1,6 +1,5 @@
 import argparse
 import ctypes
-import ipaddress
 import json
 import logging
 import os
@@ -15,11 +14,11 @@ logging.getLogger("scapy.loading").setLevel(logging.ERROR)
 
 from scapy.all import conf
 
-from lan_discovery.mac import is_private_mac, vendor_for
-from lan_discovery.resolvers import hostname_resolvers
-from lan_discovery.dhcp import start_dhcp_listener, get_record_for_mac, os_hint
+
+from lan_discovery.scanner import scan_network
+from lan_discovery.dhcp import start_dhcp_listener
 from lan_discovery.network import MAX_HOSTS, get_local_network
-from lan_discovery.arp import os_neighbor_cache, PassiveArp, arp_sweep, sendarp_sweep
+
 from lan_discovery.cache import load_cache, save_cache, update_cache
 #every module will need it
 log = logging.getLogger("lan_discovery")
@@ -54,101 +53,6 @@ def relaunch_as_admin():
     return rc > 32  # ShellExecute returns a value <= 32 on error (5 = UAC declined)
 
 
-#scanner or resolver i think
-def _pick_hostname(sources, dhcp, cached):
-    """Most trustworthy hostname first; falls back to friendly names, then the cache."""
-    candidates = [
-        ("mdns", sources.get("mdns", {}).get("hostname")),
-        ("netbios", sources.get("netbios", {}).get("hostname")),
-        ("dhcp", (dhcp or {}).get("hostname")),
-        ("llmnr", sources.get("llmnr", {}).get("hostname")),
-        ("dns", sources.get("dns", {}).get("hostname")),
-        ("rdns", sources.get("rdns", {}).get("hostname")),
-        ("ssdp", sources.get("ssdp", {}).get("friendly")),
-        ("mdns", sources.get("mdns", {}).get("friendly")),
-        ("cache", (cached or {}).get("hostname")),
-    ]
-    for source, name in candidates:
-        if name:
-            return name, source
-    return "Unknown", "-"
-
-#scanner
-def _details(sources, dhcp):
-    parts = []
-    friendly = sources.get("ssdp", {}).get("friendly") or sources.get("mdns", {}).get("friendly")
-    model = sources.get("mdns", {}).get("model") or sources.get("ssdp", {}).get("model")
-    for value in (friendly, model, os_hint(dhcp)):
-        if value and value not in parts:
-            parts.append(value)
-    return parts
-
-#scanner
-def _previous_mac(device, cache):
-    """A new private MAC whose hostname matches an older private MAC is probably the same device, rotated."""
-    if device["mac"] in cache or not device["private_mac"] or device["hostname"] == "Unknown":
-        return None
-    name = device["hostname"].lower()
-    for mac, rec in cache.items():
-        if mac != device["mac"] and is_private_mac(mac) and (rec.get("hostname") or "").lower() == name:
-            return mac
-    return None
-
-#scanner
-def scan_network(net, cache, passes=3, timeout=2.0, listen=0.0, use_pcap=True):
-    """
-    ARP discovery, then hostname resolution for everything found. With Npcap:
-    scapy sweep + passive capture. Without it (Windows): the OS's own SendARP.
-    """
-    print(f"\n[*] Scanning subnet: {net.network} ...")
-
-    if use_pcap:
-        known = {rec["last_ip"]: mac for mac, rec in cache.items() if rec.get("last_ip")}
-        known.update(os_neighbor_cache(net.network))
-
-        found = {}
-        passive = PassiveArp(net)
-        passive.start()
-        try:
-            found = arp_sweep(net, passes=passes, timeout=timeout, known=known)
-            if listen > 0:
-                print(f"[*] Listening passively for {listen:.0f}s ...")
-                time.sleep(listen)
-        finally:
-            for ip, macs in passive.stop().items():
-                for mac in macs:
-                    if mac not in found.setdefault(ip, []):
-                        found[ip].append(mac)
-    else:
-        found = sendarp_sweep(net)
-
-    if getattr(net.iface, "mac", None):
-        found[net.local_ip] = [net.iface.mac.upper()]
-
-    print(f"[*] Resolving hostnames for {len(found)} device(s) ...")
-    resolved = hostname_resolvers.resolve_all(list(found), net.local_ip, net.gateway)
-
-    devices = []
-    for ip, macs in found.items():
-        mac = macs[0]
-        sources = resolved.get(ip, {})
-        dhcp = get_record_for_mac(mac)
-        hostname, source = _pick_hostname(sources, dhcp, cache.get(mac))
-        device = {
-            "ip": ip,
-            "mac": mac,
-            "vendor": vendor_for(mac),
-            "hostname": hostname,
-            "source": source,
-            "details": _details(sources, dhcp),
-            "private_mac": is_private_mac(mac),
-            "this_host": ip == net.local_ip,
-            "conflict": macs[1:],
-        }
-        device["previous_mac"] = _previous_mac(device, cache)
-        devices.append(device)
-
-    return sorted(devices, key=lambda d: ipaddress.IPv4Address(d["ip"]))
 
 # ---------- Output ----------
 #cli
