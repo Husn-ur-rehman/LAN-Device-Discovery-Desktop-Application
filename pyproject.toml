@@ -7,7 +7,28 @@ name = "lan-discovery"
 version = "0.1.0"
 description = "Discover devices on the local network and resolve their hostnames."
 requires-python = ">=3.9"
-dependencies = ["scapy"]
+dependencies = [
+    "scapy>=2.6",
+    "PySide6>=6.5",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+lan-discovery = "lan_discovery.cli:main"
+
+[project.gui-scripts]
+# gui-scripts rather than scripts: on Windows this builds a .exe with no console
+# window, so the app does not open a stray terminal behind it.
+lan-discovery-gui = "lan_discovery.gui.__main__:main"
 
 [tool.setuptools]
-packages = ["lan_discovery", "lan_discovery.resolvers"]
+packages = [
+    "lan_discovery",
+    "lan_discovery.resolvers",
+    "lan_discovery.gui",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

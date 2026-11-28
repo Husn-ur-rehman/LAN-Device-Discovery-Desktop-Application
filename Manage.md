@@ -2,7 +2,7 @@
 
 The project's current status, the issues found in review and testing, and the roadmap.
 
-_Last updated: 2026-09-28_
+_Last updated: 2026-11-28_
 
 ## Current status
 
@@ -17,8 +17,8 @@ _Last updated: 2026-09-28_
 | SSDP / UPnP | New |
 | DHCP passive hostnames | Fixed MAC source; runs continuously with `--watch`; persisted in the cache |
 | Private MAC handling | Detected, flagged, and linked across MAC rotation by hostname |
-| GUI / desktop app | Not started |
-| Automated tests | Not in the repo yet (the parsers were checked with ad-hoc scripts) |
+| GUI / desktop app | PySide6 window: adapter picker, scan in a worker thread, sortable/filterable table, export, auto-rescan |
+| Automated tests | `tests/`, 106 pytest cases; no admin rights or network needed |
 
 ## Field reports
 
@@ -82,8 +82,8 @@ Some devices will still never reveal a name. They show `Unknown` with any OS hin
 - [ ] Test on a large (/22) mesh network, and compare device counts with the router's client list
 
 ### Phase 2: Structure
-- [ ] Rename `testing_02.py` and turn the code into a package, e.g. `lan_discovery/` with `network.py`, `arp.py`, `resolvers/`, `dhcp.py` and `cli.py`
-- [ ] Unit tests for the packet builders and parsers (pytest, using captured sample packets)
+- [x] Rename `testing_02.py` and turn the code into a package, e.g. `lan_discovery/` with `network.py`, `arp.py`, `resolvers/`, `dhcp.py` and `cli.py`
+- [x] Unit tests for the packet builders and parsers (pytest). The neighbour-cache and hostname-precedence logic is covered; the packet *builders* are still only exercised indirectly, so captured sample packets remain worth adding
 - [ ] DHCP option-55 fingerprinting for private-MAC devices with no hostname
 
 ### Phase 3: Features
@@ -93,12 +93,15 @@ Some devices will still never reveal a name. They show `Unknown` with any OS hin
 - [ ] Network security checks (scope still to be decided; see the notes in the chat)
 
 ### Phase 4: Desktop app
-- [ ] Choose a GUI toolkit (PySide6 / Tkinter / web front-end)
-- [ ] Run scans in a worker thread and keep the UI responsive
+- [x] Choose a GUI toolkit: **PySide6**. It has a sortable table view, `QThread` for background work, and it packages with PyInstaller
+- [x] Run scans in a worker thread and keep the UI responsive
 - [ ] Package with PyInstaller, including an Npcap install check and a UAC elevation manifest
 
 ## Conventions
 
 - **Branching:** `main` is always runnable. Work on `feature/<name>` or `fix/<issue#>` branches.
 - **Commits:** imperative mood, one logical change per commit, and reference the issue number.
+- **Changelog:** add anything user-visible to the `## [Unreleased]` section of
+  [CHANGELOG.md](CHANGELOG.md) in the same commit as the change, and say why where it
+  isn't obvious. A changelog that only lists file moves is no more use than `git log`.
 - **Testing on real networks:** only scan networks you own or are authorised to scan. Record the adapter, OS build, Npcap version and router model when reporting a bug.
