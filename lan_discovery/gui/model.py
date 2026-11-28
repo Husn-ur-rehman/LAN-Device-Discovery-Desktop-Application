@@ -115,7 +115,9 @@ class DeviceFilter(QSortFilterProxyModel):
 
     def set_filter_text(self, text):
         self._text = (text or "").strip().lower()
-        self.invalidateFilter()
+        # invalidate() rather than invalidateFilter(): PySide6 deprecates every
+        # invalidate*Filter variant, and this one re-runs the filter and the sort.
+        self.invalidate()
 
     def filterAcceptsRow(self, row, parent):
         if not self._text:
