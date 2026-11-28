@@ -4,14 +4,14 @@ import logging
 import time
 
 from .dhcp import snapshot_records
+from .paths import cache_path
 
 log = logging.getLogger("lan_discovery")
 
-CACHE_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "known_devices.json")
-
 
 # ---------- Known-device cache ----------
-def load_cache(path=CACHE_FILE):
+def load_cache(path=None):
+    path = path or cache_path()
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -44,7 +44,8 @@ def update_cache(cache, devices):
     return cache
 
 
-def save_cache(cache, path=CACHE_FILE):
+def save_cache(cache, path=None):
+    path = path or cache_path()
     tmp = path + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
