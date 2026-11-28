@@ -13,6 +13,10 @@ from .network import in_network
 
 log = logging.getLogger("lan_discovery")
 
+# Progress stage for a single ARP pass. Distinct from the whole-scan stages in
+# scanner.py, because a caller showing one bar must not let passes move it.
+STAGE_PASS = "pass"
+
 # ---------- Discovery ----------
 class PassiveArp:
     """Records every ARP packet seen while scanning. Catches devices that miss the sweep but talk anyway."""
@@ -128,7 +132,7 @@ def arp_sweep(net, passes=3, timeout=2.0, known=None, progress=None, cancel=None
             break
         log.info("ARP pass %d/%d: %d addresses", n + 1, passes, len(pending))
         if progress is not None:
-            progress("sweep", n, passes, f"ARP pass {n + 1}/{passes}: {len(pending)} addresses")
+            progress(STAGE_PASS, n, passes, f"ARP pass {n + 1}/{passes}: {len(pending)} addresses")
         answered, _ = srp(Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=pending),
                           iface=net.iface, timeout=timeout, inter=0.002, verbose=False)
         record(answered)
@@ -141,7 +145,7 @@ def arp_sweep(net, passes=3, timeout=2.0, known=None, progress=None, cancel=None
     if unicast:
         log.info("Unicast ARP to %d previously seen device(s)", len(unicast))
         if progress is not None:
-            progress("sweep", passes, passes, f"Unicast ARP to {len(unicast)} known device(s)")
+            progress(STAGE_PASS, passes, passes, f"Unicast ARP to {len(unicast)} known device(s)")
         answered, _ = srp(unicast, iface=net.iface, timeout=timeout, verbose=False)
         record(answered)
 

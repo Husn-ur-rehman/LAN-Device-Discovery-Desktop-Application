@@ -2,7 +2,8 @@ import ipaddress
 import time
 
 from .mac import is_private_mac, vendor_for
-from .arp import PassiveArp, arp_sweep, sendarp_sweep, os_neighbor_cache
+from .arp import (STAGE_PASS, PassiveArp, arp_sweep, sendarp_sweep,
+                  os_neighbor_cache)
 from .dhcp import get_record_for_mac, os_hint
 from .resolvers import resolve_all
 
@@ -16,6 +17,10 @@ TOTAL_STEPS = 3
 STAGE_SWEEP = "sweep"
 STAGE_LISTEN = "listen"
 STAGE_RESOLVE = "resolve"
+
+# Re-exported from arp so callers can get every stage name from one place.
+__all__ = ["scan_network", "ScanCancelled", "TOTAL_STEPS", "STAGE_SWEEP",
+           "STAGE_LISTEN", "STAGE_RESOLVE", "STAGE_PASS"]
 
 
 def _noop_progress(stage, done, total, message=""):
