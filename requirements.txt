@@ -1,1 +1,6 @@
+# Runtime
 scapy>=2.6
+PySide6>=6.5      # desktop app only; the CLI runs without it
+
+# Development
+pytest>=7
