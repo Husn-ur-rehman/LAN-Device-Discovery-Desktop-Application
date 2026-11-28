@@ -7,6 +7,30 @@ from .dhcp import get_record_for_mac, os_hint
 from .resolvers import resolve_all
 
 
+class ScanCancelled(Exception):
+    """Raised inside scan_network() when the cancel event is set."""
+
+
+# Stage names and the step count, so a caller can show one bar across the whole scan.
+TOTAL_STEPS = 3
+STAGE_SWEEP = "sweep"
+STAGE_LISTEN = "listen"
+STAGE_RESOLVE = "resolve"
+
+
+def _noop_progress(stage, done, total, message=""):
+    pass
+
+
+def _sleep_cancellable(seconds, cancel):
+    """Wait, but return as soon as the cancel event is set (and then raise)."""
+    if cancel is None:
+        time.sleep(seconds)
+        return
+    if cancel.wait(seconds):
+        raise ScanCancelled()
+
+
 def _pick_hostname(sources, dhcp, cached):
     """Most trustworthy hostname first; falls back to friendly names, then the cache."""
     candidates = [
@@ -44,12 +68,27 @@ def _previous_mac(device, cache):
             return mac
     return None
 
-def scan_network(net, cache, passes=3, timeout=2.0, listen=0.0, use_pcap=True):
+def scan_network(net, cache, passes=3, timeout=2.0, listen=0.0, use_pcap=True,
+                 progress=None, cancel=None):
     """
     ARP discovery, then hostname resolution for everything found. With Npcap:
     scapy sweep + passive capture. Without it (Windows): the OS's own SendARP.
+
+    Prints nothing, so it is safe to call from a UI thread. Pass
+    `progress(stage, done, total, message)` to follow along. `cancel` is a
+    threading.Event; when it is set the scan raises ScanCancelled at the next
+    checkpoint (between ARP passes, during the listen window, and before hostname
+    resolution), after stopping the passive capture.
     """
-    print(f"\n[*] Scanning subnet: {net.network} ...")
+    progress = progress or _noop_progress
+    step = 0
+
+    def check_cancel():
+        if cancel is not None and cancel.is_set():
+            raise ScanCancelled()
+
+    check_cancel()
+    progress(STAGE_SWEEP, step, TOTAL_STEPS, f"Scanning subnet {net.network} ...")
 
     if use_pcap:
         known = {rec["last_ip"]: mac for mac, rec in cache.items() if rec.get("last_ip")}
@@ -59,22 +98,29 @@ def scan_network(net, cache, passes=3, timeout=2.0, listen=0.0, use_pcap=True):
         passive = PassiveArp(net)
         passive.start()
         try:
-            found = arp_sweep(net, passes=passes, timeout=timeout, known=known)
+            found = arp_sweep(net, passes=passes, timeout=timeout, known=known,
+                              progress=progress, cancel=cancel)
+            step = 1
             if listen > 0:
-                print(f"[*] Listening passively for {listen:.0f}s ...")
-                time.sleep(listen)
+                progress(STAGE_LISTEN, step, TOTAL_STEPS,
+                         f"Listening passively for {listen:.0f}s ...")
+                _sleep_cancellable(listen, cancel)
         finally:
+            # Always stop the sniffer, cancel included, so the capture handle is freed.
             for ip, macs in passive.stop().items():
                 for mac in macs:
                     if mac not in found.setdefault(ip, []):
                         found[ip].append(mac)
     else:
         found = sendarp_sweep(net)
+        step = 1
 
     if getattr(net.iface, "mac", None):
         found[net.local_ip] = [net.iface.mac.upper()]
 
-    print(f"[*] Resolving hostnames for {len(found)} device(s) ...")
+    check_cancel()
+    progress(STAGE_RESOLVE, TOTAL_STEPS - 1, TOTAL_STEPS,
+             f"Resolving hostnames for {len(found)} device(s) ...")
     resolved = resolve_all(list(found), net.local_ip, net.gateway)
 
     devices = []
@@ -97,4 +143,5 @@ def scan_network(net, cache, passes=3, timeout=2.0, listen=0.0, use_pcap=True):
         device["previous_mac"] = _previous_mac(device, cache)
         devices.append(device)
 
+    progress(STAGE_RESOLVE, TOTAL_STEPS, TOTAL_STEPS, f"Found {len(devices)} device(s).")
     return sorted(devices, key=lambda d: ipaddress.IPv4Address(d["ip"]))
