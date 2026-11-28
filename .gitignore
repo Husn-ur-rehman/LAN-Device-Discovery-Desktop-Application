@@ -35,3 +35,5 @@ known_devices.json.tmp
 devices.json
 *.pcap
 *.pcapng
+
+BUG_REPORT.md

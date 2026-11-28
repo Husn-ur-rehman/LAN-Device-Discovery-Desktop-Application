@@ -60,6 +60,29 @@ that only lists file moves is no more use than `git log`.
 
 ### Fixed
 
+- **DHCP listener could not be stopped, and did not follow an adapter change.**
+  It used `sniff()` with no stop mechanism, so switching adapters in the GUI left
+  the old listener sniffing the interface just left, recording MACs from a subnet
+  no longer being scanned. Now uses `AsyncSniffer` behind a module handle;
+  starting is idempotent per interface, and the handle is released on close.
+- The DHCP record store grew without bound; capped at `MAX_RECORDS` with
+  least-recently-seen eviction.
+- `_open_mdns_socket()` leaked a socket when `bind()` succeeded but
+  `IP_ADD_MEMBERSHIP` failed — one descriptor per scan under `--watch`.
+- `system_rdns_resolve()` copied its result dict while lookups left running by
+  `shutdown(wait=False)` could still be writing to it; now locked.
+- SSDP had no overall deadline for fetching UPnP descriptions, so slow devices
+  could hold the scan open after every other resolver had finished.
+- `closeEvent` read `self.thread` twice with a cancel in between; `_finish()`
+  nulls it, so the second read could be `None`. Now holds a local reference.
+- `_cut()` sliced `width - 4` but appended a 3-character ellipsis, so truncated
+  cells were one character short of the column.
+- `--watch` waited in `time.sleep()`; Ctrl+C now ends the wait immediately.
+- `sendarp_sweep()` states its own Windows requirement instead of relying on the
+  caller's `use_pcap` check.
+- Both `QApplication` sites go through `instance()` first, since constructing a
+  second one in a process aborts.
+
 - `os_neighbor_cache()` matched only the Windows `arp -a` layout, so on Linux
   and macOS — where entries read `? (192.168.1.1) at aa:bb:cc:dd:ee:ff [ether]
   on eth0` — it returned nothing and the unicast re-check of known devices never
