@@ -1,17 +1,13 @@
-import logging
 import os
 import sys
-import json 
+import json
 import time
 import argparse
 
-
-from scapy.all import conf
-from .cache import load_cache, save_cache, update_cache
-from .privileges import check_admin, relaunch_as_admin
-from .dhcp import start_dhcp_listener  
-from .scanner import scan_network
-from .network import get_local_network, MAX_HOSTS
+from .cache import save_cache, update_cache
+from .scanner import scan_network, ScanCancelled
+from .network import MAX_HOSTS, list_adapters
+from . import startup
 
 
 # ---------- Output ----------
@@ -40,9 +36,16 @@ def print_table(devices):
     print(f"[*] Total active devices found: {len(devices)} ({private} with a private/randomised MAC)")
 
 
-def parse_args():
+def cli_progress(stage, done, total, message=""):
+    """scan_network()'s progress callback, printed the way the CLI always did."""
+    if message:
+        print(f"[*] {message}")
+
+
+def parse_args(argv=None):
     p = argparse.ArgumentParser(description="Discover devices on the local network.")
     p.add_argument("--iface", help='adapter name or description, e.g. "Wi-Fi" (default: adapter with the default route)')
+    p.add_argument("--list-adapters", action="store_true", help="print the adapters that can be scanned, then exit")
     p.add_argument("--passes", type=int, default=3, help="broadcast ARP passes (default 3)")
     p.add_argument("--timeout", type=float, default=2.0, help="seconds to wait for ARP replies per pass (default 2)")
     p.add_argument("--listen", type=float, default=0.0, help="extra seconds of passive ARP listening after the sweep")
@@ -53,34 +56,36 @@ def parse_args():
     p.add_argument("-v", "--verbose", action="store_true")
     # Set internally when the script relaunches itself through the UAC prompt.
     p.add_argument("--elevated", metavar="DIR", help=argparse.SUPPRESS)
-    return p.parse_args()
+    return p.parse_args(argv)
 
 
-def main():
-    args = parse_args()
-    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+def main(argv=None):
+    args = parse_args(argv)
+    startup.init_logging(args.verbose)
 
-    if not check_admin():
-        if os.name == "nt" and not args.elevated:
-            print("[*] Administrator rights are needed. Asking for approval ...")
-            if relaunch_as_admin():
-                print("[*] The scan is running in the new Administrator window.")
-                return
-            print("[!] Administrator approval was declined, so the scan can't run.")
-            sys.exit(1)
+    if args.list_adapters:
+        # Listing needs no elevation, so answer before asking for it.
+        for a in list_adapters():
+            print(f"{a.name:<28}{a.ip:<16}{'(default)' if a.is_default else '':<10}{a.description}")
+        return
+
+    status = startup.check_privileges(module="lan_discovery", elevated=args.elevated)
+    if status == startup.RELAUNCHED:
+        print("[*] Administrator rights are needed. Asking for approval ...")
+        print("[*] The scan is running in the new Administrator window.")
+        return
+    if status == startup.DECLINED:
+        print("[!] Administrator approval was declined, so the scan can't run.")
+        sys.exit(1)
+    if status == startup.UNSUPPORTED:
         print("[!] Error: This script requires Administrator privileges.")
         print("[!] Please run it again as Administrator (or with sudo).")
         sys.exit(1)
 
-    if args.elevated:
-        # Elevated processes start in System32; go back to where the user ran the script.
-        os.chdir(args.elevated)
+    session = startup.begin_session(iface=args.iface, force_range=args.force_range,
+                                    use_cache=not args.no_cache)
+    net, cache = session.net, session.cache
 
-    # Linux/macOS use native raw sockets; Windows needs Npcap for scapy's sweep and capture.
-    use_pcap = os.name != "nt" or bool(conf.use_pcap)
-
-    net = get_local_network(adapter=args.iface, force_range=args.force_range)
     print("=" * 60)
     print(f" Interface   : {net.iface.description or net.iface.name}")
     print(f" Local IP    : {net.local_ip}")
@@ -89,18 +94,17 @@ def main():
     print(f" Target Range: {net.network}")
     print("=" * 60)
 
-    if use_pcap:
-        start_dhcp_listener(iface=net.iface)
-    else:
-        print("[!] Npcap is not installed: using Windows' built-in ARP instead.")
-        print("    Devices and hostnames are still found, but without passive capture or DHCP")
-        print("    hostnames. For the most complete results install https://npcap.com/")
-        print("    (tick 'WinPcap API-compatible mode').")
-    cache = {} if args.no_cache else load_cache()
+    if not session.use_pcap:
+        print(f"[!] {startup.npcap_notice()}")
 
     while True:
-        devices = scan_network(net, cache, passes=args.passes, timeout=args.timeout,
-                               listen=args.listen, use_pcap=use_pcap)
+        try:
+            devices = scan_network(net, cache, passes=args.passes, timeout=args.timeout,
+                                   listen=args.listen, use_pcap=session.use_pcap,
+                                   progress=cli_progress)
+        except ScanCancelled:
+            print("[*] Scan stopped.")
+            break
         print_table(devices)
 
         if not args.no_cache:

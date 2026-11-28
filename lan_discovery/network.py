@@ -15,6 +15,7 @@ SKIP_ADAPTER_WORDS = ("virtual", "direct", "filter", "miniport", "loopback", "ps
                       "tunnel", "teredo", "bluetooth", "vpn", "hyper-v", "vmware", "virtualbox")
 
 NetInfo = namedtuple("NetInfo", "iface local_ip netmask network gateway")
+Adapter = namedtuple("Adapter", "name description ip is_default")
 
 
 # ---------- Interface and subnet detection ----------
@@ -39,6 +40,33 @@ def _usable(iface):
         return False
     text = f"{iface.name} {iface.description}".lower()
     return not any(word in text for word in SKIP_ADAPTER_WORDS)
+
+
+def list_adapters():
+    """
+    The adapters worth offering in a picker: (name, description, ip, is_default).
+    Same filtering select_interface() applies, so anything listed here can be
+    passed back as its `adapter` argument. The default-route adapter comes first.
+    """
+    try:
+        route_iface = _iface_by_dev(conf.route.route("8.8.8.8")[0])
+    except Exception:
+        log.debug("No default route", exc_info=True)
+        route_iface = None
+    default_name = getattr(route_iface, "network_name", None)
+
+    adapters = []
+    for iface in conf.ifaces.values():
+        if not _usable(iface):
+            continue
+        adapters.append(Adapter(
+            name=iface.name,
+            description=iface.description or iface.name,
+            ip=iface.ip,
+            is_default=default_name is not None and iface.network_name == default_name,
+        ))
+    # Default route first, then by name, so the list is stable between runs.
+    return sorted(adapters, key=lambda a: (not a.is_default, a.name.lower()))
 
 
 def select_interface(adapter=None):
