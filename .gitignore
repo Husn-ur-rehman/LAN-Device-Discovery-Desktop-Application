@@ -22,6 +22,10 @@ dist/
 *.so
 *.egg-info/
 
+# Editor / IDE settings
+.vscode/
+.idea/
+
 # Local-only agent work log: records what each agent/person did and any
 # relayed exchanges between them. Deliberately never pushed.
 WORKLOG.local.md
