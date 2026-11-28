@@ -1,7 +1,8 @@
 import os
 import sys
 import json
-import time
+import signal
+import threading
 import argparse
 
 from .cache import save_cache, update_cache
@@ -10,10 +11,18 @@ from .network import MAX_HOSTS, list_adapters
 from . import startup
 
 
+# Set by the Ctrl+C handler so a --watch wait ends at once instead of sitting
+# out the rest of the interval.
+_interrupted = threading.Event()
+
+
 # ---------- Output ----------
 def _cut(text, width):
+    """Trim to exactly `width` characters, ending in "..." when truncated."""
     text = text or ""
-    return text if len(text) < width else text[:width - 4] + "..."
+    # width - 3 for the three dots: width - 4 left the result one short of the
+    # column and threw away a character that fitted.
+    return text if len(text) <= width else text[:width - 3] + "..."
 
 def print_table(devices):
     width = 124
@@ -42,6 +51,20 @@ def cli_progress(stage, done, total, message=""):
         print(f"[*] {message}")
 
 
+def _install_interrupt_handler():
+    """
+    Make Ctrl+C set _interrupted as well as raising KeyboardInterrupt, so a
+    --watch wait wakes immediately. __main__.py still handles the exception.
+    """
+    def on_sigint(signum, frame):
+        _interrupted.set()
+        raise KeyboardInterrupt()
+    try:
+        signal.signal(signal.SIGINT, on_sigint)
+    except (ValueError, OSError):
+        pass  # not the main thread, or no signal support
+
+
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description="Discover devices on the local network.")
     p.add_argument("--iface", help='adapter name or description, e.g. "Wi-Fi" (default: adapter with the default route)')
@@ -62,6 +85,7 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     startup.init_logging(args.verbose)
+    _install_interrupt_handler()
 
     if args.list_adapters:
         # Listing needs no elevation, so answer before asking for it.
@@ -116,4 +140,7 @@ def main(argv=None):
         if not args.watch:
             break
         print(f"\n[*] Next scan in {args.watch:.0f}s (Ctrl+C to stop)")
-        time.sleep(args.watch)
+        # Event.wait rather than time.sleep: it returns promptly on Ctrl+C across
+        # platforms, instead of possibly sitting out a long --watch interval.
+        if _interrupted.wait(args.watch):
+            break

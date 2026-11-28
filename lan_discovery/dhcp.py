@@ -12,9 +12,19 @@ import re
 import threading
 import time
 
-from scapy.all import sniff, BOOTP, DHCP
+from scapy.all import AsyncSniffer, BOOTP, DHCP
 
 log = logging.getLogger(__name__)
+
+# The running listener, so it can be stopped and moved to another interface.
+_sniffer = None
+_sniffer_lock = threading.Lock()
+_sniffer_iface = None
+
+# Cap on how many MACs are remembered. DHCP records are keyed by MAC, and on a
+# busy network with many transient clients the dict would otherwise grow for as
+# long as the process runs. The oldest entries are dropped first.
+MAX_RECORDS = 4096
 
 # DHCP message types sent by clients. Server replies (Offer/ACK) are ignored:
 # they can echo the client's hostname while coming from the router's MAC.
@@ -36,6 +46,17 @@ def _text(value):
         value = value.decode("utf-8", errors="ignore")
     value = _CTRL.sub("", str(value)).strip()
     return value[:64] or None
+
+
+def _evict_locked():
+    """
+    Drop the least recently seen records once MAX_RECORDS is passed. Caller holds
+    _lock. Trims to 90% so eviction runs in batches rather than on every packet.
+    """
+    keep = int(MAX_RECORDS * 0.9)
+    oldest = sorted(dhcp_records.items(), key=lambda kv: kv[1].get("last_seen", 0))
+    for mac, _rec in oldest[:len(dhcp_records) - keep]:
+        dhcp_records.pop(mac, None)
 
 
 def _handle_dhcp_packet(packet):
@@ -70,6 +91,8 @@ def _handle_dhcp_packet(packet):
         # Keep previously learned fields if this packet omitted them.
         merged = {**existing, **{k: v for k, v in record.items() if v is not None}}
         dhcp_records[mac] = merged
+        if len(dhcp_records) > MAX_RECORDS:
+            _evict_locked()
 
     log.info("DHCP: %s -> %s (vendor: %s, requested %s)",
              mac, record["hostname"], record["vendor_class"], record["requested_ip"])
@@ -77,26 +100,58 @@ def _handle_dhcp_packet(packet):
 
 def start_dhcp_listener(iface=None):
     """
-    Start sniffing DHCP traffic in a background daemon thread.
-    Call once at app startup. Non-blocking.
+    Start sniffing DHCP traffic in the background. Non-blocking.
+
+    Safe to call again with a different interface: the previous listener is
+    stopped first. Calling it with the interface already being watched is a
+    no-op, so it cannot start two sniffers on the same adapter. Returns the
+    AsyncSniffer, or None if it could not start.
     """
-    sniff_kwargs = {
-        "prn": _handle_dhcp_packet,
-        "filter": "udp and (port 67 or port 68)",
-        "store": False,
-    }
-    if iface:
-        sniff_kwargs["iface"] = iface
+    global _sniffer, _sniffer_iface
 
-    def run():
+    with _sniffer_lock:
+        if _sniffer is not None and _sniffer_iface == iface and _sniffer.running:
+            return _sniffer
+        _stop_locked()
+
+        kwargs = {
+            "prn": _handle_dhcp_packet,
+            "filter": "udp and (port 67 or port 68)",
+            "store": False,
+        }
+        if iface:
+            kwargs["iface"] = iface
         try:
-            sniff(**sniff_kwargs)
+            _sniffer = AsyncSniffer(**kwargs)
+            _sniffer.start()
+            _sniffer_iface = iface
         except Exception:
-            log.exception("DHCP listener stopped")
+            log.warning("DHCP listener could not start", exc_info=True)
+            _sniffer, _sniffer_iface = None, None
+        return _sniffer
 
-    t = threading.Thread(target=run, daemon=True, name="dhcp-listener")
-    t.start()
-    return t
+
+def _stop_locked():
+    """Stop the running sniffer. Caller holds _sniffer_lock."""
+    global _sniffer, _sniffer_iface
+    if _sniffer is None:
+        return
+    try:
+        if _sniffer.running:
+            _sniffer.stop()
+    except Exception:
+        log.debug("DHCP listener did not stop cleanly", exc_info=True)
+    _sniffer, _sniffer_iface = None, None
+
+
+def stop_dhcp_listener():
+    """
+    Stop the DHCP listener, releasing its capture handle. Without this, switching
+    adapters left the old listener sniffing the old interface for the life of the
+    process, recording MACs from a subnet no longer being scanned.
+    """
+    with _sniffer_lock:
+        _stop_locked()
 
 
 def snapshot_records():

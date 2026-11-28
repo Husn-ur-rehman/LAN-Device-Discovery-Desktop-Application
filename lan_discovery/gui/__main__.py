@@ -29,7 +29,9 @@ def main(argv=None):
     if status == startup.RELAUNCHED:
         return 0
     if status in (startup.DECLINED, startup.UNSUPPORTED):
-        app = QApplication(sys.argv)
+        # instance() first: constructing a second QApplication in one process
+        # aborts, so never assume there isn't one already.
+        app = QApplication.instance() or QApplication(sys.argv)
         if status == startup.DECLINED:
             text = ("Administrator approval was declined.\n\n"
                     "Scanning needs raw network access, so the app cannot run without it.")
@@ -39,7 +41,7 @@ def main(argv=None):
         QMessageBox.critical(None, "LAN Device Discovery", text)
         return 1
 
-    app = QApplication(sys.argv)
+    app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("LAN Device Discovery")
 
     try:

@@ -124,6 +124,7 @@ def _open_mdns_socket(local_ip):
     received. If Windows won't share the port, fall back to an ephemeral port;
     responders then send "legacy unicast" replies straight back to us.
     """
+    sock = None
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -132,6 +133,11 @@ def _open_mdns_socket(local_ip):
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
     except OSError:
         log.debug("Could not bind 5353, using legacy unicast mDNS")
+        # Close the half-set-up socket before replacing it. bind() can succeed and
+        # IP_ADD_MEMBERSHIP still fail, which used to leak the descriptor; with
+        # --watch that leaks one per scan.
+        if sock is not None:
+            sock.close()
         sock = _udp_socket(local_ip)
     sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(local_ip))
     sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)

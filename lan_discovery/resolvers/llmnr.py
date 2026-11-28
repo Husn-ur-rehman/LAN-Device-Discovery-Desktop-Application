@@ -1,3 +1,4 @@
+import threading
 import time
 import socket
 
@@ -49,12 +50,17 @@ def gateway_dns_resolve(ip_list, ctx, window=LISTEN_WINDOW):
 def system_rdns_resolve(ip_list, timeout=3.0):
     """OS resolver, in parallel, with an overall deadline."""
     results = {}
+    # The deadline is enforced with shutdown(wait=False), so lookups that are
+    # already running keep writing after it passes. Without this lock the final
+    # copy can iterate the dict while a late worker inserts into it.
+    results_lock = threading.Lock()
 
     def lookup(ip):
         try:
             name = clean_name(socket.gethostbyaddr(ip)[0])
             if not is_placeholder_name(name, ip):
-                results[ip] = {"hostname": name}
+                with results_lock:
+                    results[ip] = {"hostname": name}
         except OSError:
             pass
 
@@ -64,5 +70,6 @@ def system_rdns_resolve(ip_list, timeout=3.0):
     futures = [pool.submit(lookup, ip) for ip in ip_list]
     wait(futures, timeout=timeout)
     pool.shutdown(wait=False, cancel_futures=True)
-    return dict(results)
+    with results_lock:
+        return dict(results)
 

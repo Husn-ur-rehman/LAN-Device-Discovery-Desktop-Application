@@ -2,11 +2,14 @@ import urllib.request
 import socket
 import xml.etree.ElementTree as ET
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from urllib.parse import urlparse
 from .common_functions import clean_name, _udp_socket, _listen, LISTEN_WINDOW
 
 SSDP_ADDR = ("239.255.255.250", 1900)
+
+# Overall budget for fetching every UPnP description, in seconds.
+FETCH_DEADLINE = 6.0
 
 
 # ---------- SSDP / UPnP ----------
@@ -63,8 +66,20 @@ def ssdp_resolve(ip_list, ctx, window=LISTEN_WINDOW):
 
     results = {}
     if locations:
-        with ThreadPoolExecutor(max_workers=16) as pool:
-            for ip, info in zip(locations, pool.map(_fetch_upnp_description, locations.values())):
-                if info:
-                    results[ip] = info
+        # Each fetch has its own 2s timeout, but that is per socket operation and
+        # applies to each of up to 16 concurrent batches. Add a deadline for the
+        # whole set so a handful of slow UPnP servers cannot hold up the scan
+        # long after the other resolvers have finished.
+        pool = ThreadPoolExecutor(max_workers=16)
+        futures = {pool.submit(_fetch_upnp_description, url): ip
+                   for ip, url in locations.items()}
+        done, _pending = wait(futures, timeout=FETCH_DEADLINE)
+        for future in done:
+            try:
+                info = future.result()
+            except Exception:
+                continue
+            if info:
+                results[futures[future]] = info
+        pool.shutdown(wait=False, cancel_futures=True)
     return results

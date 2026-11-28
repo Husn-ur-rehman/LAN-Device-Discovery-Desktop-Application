@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import startup
+from ..dhcp import stop_dhcp_listener
 from ..network import list_adapters
 from ..scanner import STAGE_PASS, TOTAL_STEPS
 from .export import write_csv, write_json
@@ -231,9 +232,11 @@ class MainWindow(QMainWindow):
         adapter = self.adapter_box.currentData() or None
         if adapter and adapter != getattr(self.session.net.iface, "name", None):
             # A different adapter means a different subnet, so re-detect. The DHCP
-            # listener is already running, so it is not started a second time.
+            # listener must move with it: start_dhcp_listener() stops the old one
+            # first, otherwise it keeps sniffing the interface we have left and
+            # records MACs from a subnet we are no longer scanning.
             try:
-                self.session = startup.begin_session(iface=adapter, start_dhcp=False)
+                self.session = startup.begin_session(iface=adapter)
             except Exception as exc:
                 QMessageBox.warning(self, "Adapter", f"Could not use that adapter:\n{exc}")
                 return
@@ -356,10 +359,15 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         save_settings(self._collect_settings())
         self.rescan_timer.stop()
-        if self._scanning():
+        # Hold a local reference: the scan can finish between the check and the
+        # wait, and _finish() sets self.thread to None, so reading self.thread
+        # twice can hand us None on the second read.
+        thread = self.thread
+        if thread is not None and thread.isRunning():
             self.stop_scan()
             # Give the scan a moment to reach its next cancel checkpoint, so the
             # capture handle is released rather than torn down underneath it.
-            if not self.thread.wait(5000):
+            if not thread.wait(5000):
                 log.warning("The scan thread did not stop in time")
+        stop_dhcp_listener()
         super().closeEvent(event)

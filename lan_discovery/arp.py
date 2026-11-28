@@ -157,7 +157,16 @@ def sendarp_sweep(net, workers=128):
     request and wait for the reply (with its own retries). Needs no capture driver,
     but is slower than the scapy sweep and has no passive capture.
     Returns {ip: [mac]}.
+
+    Windows only. Callers reach it via `use_pcap` being False, which cannot
+    happen elsewhere, but the guard is here so the precondition belongs to the
+    function rather than to whoever calls it.
     """
+    if os.name != "nt":
+        raise RuntimeError(
+            "sendarp_sweep() needs Windows' iphlpapi; on this platform scapy uses "
+            "native raw sockets, so arp_sweep() applies instead.")
+
     send_arp = ctypes.windll.iphlpapi.SendARP
     send_arp.argtypes = [ctypes.c_ulong, ctypes.c_ulong, ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
     send_arp.restype = ctypes.c_ulong
