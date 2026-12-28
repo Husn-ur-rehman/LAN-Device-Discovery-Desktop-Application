@@ -2,7 +2,7 @@
 
 The project's current status, the issues found in review and testing, and the roadmap.
 
-_Last updated: 2026-11-28_
+_Last updated: 2026-12-28_
 
 ## Current status
 
@@ -18,7 +18,8 @@ _Last updated: 2026-11-28_
 | DHCP passive hostnames | Fixed MAC source; runs continuously with `--watch`; persisted in the cache |
 | Private MAC handling | Detected, flagged, and linked across MAC rotation by hostname |
 | GUI / desktop app | PySide6 window: adapter picker, scan in a worker thread, sortable/filterable table, export, auto-rescan |
-| Automated tests | `tests/`, 106 pytest cases; no admin rights or network needed |
+| Desktop packaging | `pyinstaller packaging/lan-discovery-gui.spec` builds a single-file `.exe` with a `requireAdministrator` manifest; Npcap still not bundled, falls back to `SendARP` |
+| Automated tests | `tests/`, 135 pytest cases; no admin rights or network needed |
 
 ## Field reports
 
@@ -95,7 +96,7 @@ Some devices will still never reveal a name. They show `Unknown` with any OS hin
 ### Phase 4: Desktop app
 - [x] Choose a GUI toolkit: **PySide6**. It has a sortable table view, `QThread` for background work, and it packages with PyInstaller
 - [x] Run scans in a worker thread and keep the UI responsive
-- [ ] Package with PyInstaller, including an Npcap install check and a UAC elevation manifest
+- [x] Package with PyInstaller, including an Npcap install check and a UAC elevation manifest ([packaging/lan-discovery-gui.spec](packaging/lan-discovery-gui.spec); the Npcap check was already in `startup.py`). Built and confirmed the `.exe` embeds a `requireAdministrator` manifest and PyInstaller reports no missing `lan_discovery` modules; a real elevated run on a machine without Npcap is still worth doing once, since this build environment has Npcap installed
 
 ## Conventions
 

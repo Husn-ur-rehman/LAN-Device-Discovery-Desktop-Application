@@ -16,6 +16,9 @@ env/
 build/
 dist/
 *.spec
+# ...except the hand-written PyInstaller spec that configures the packaged
+# build (packaging/lan-discovery-gui.spec): that one is source, not output.
+!packaging/*.spec
 *.exe
 *.dll
 *.pyd
@@ -41,3 +44,9 @@ devices.json
 *.pcapng
 
 BUG_REPORT.md
+
+# Documentation/ — course material and internal notes, kept locally only.
+Documentation/
+# Belt-and-braces: every .md in it too, in case the folder rule above is
+# ever narrowed and someone forgets to check this still matches.
+Documentation/*.md

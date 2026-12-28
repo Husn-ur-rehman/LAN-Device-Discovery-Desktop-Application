@@ -14,6 +14,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
+packaging = ["pyinstaller>=6"]
 
 [project.scripts]
 lan-discovery = "lan_discovery.cli:main"

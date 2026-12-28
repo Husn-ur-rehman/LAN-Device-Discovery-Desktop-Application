@@ -11,6 +11,15 @@ that only lists file moves is no more use than `git log`.
 
 ### Added
 
+- **PyInstaller packaging** (`packaging/lan-discovery-gui.spec`,
+  `packaging/run_gui.py`). `pyinstaller packaging/lan-discovery-gui.spec
+  --distpath dist --workpath build/pyinstaller` builds a single-file,
+  windowed `dist/lan-discovery-gui.exe` with a `requireAdministrator`
+  manifest baked in (`uac_admin=True`), so Windows asks for elevation before
+  the process starts and `check_privileges()` finds it already elevated. The
+  launcher script exists only because PyInstaller runs its entry file as
+  `__main__`, where `lan_discovery/gui/__main__.py`'s relative imports don't
+  resolve; it imports that module properly instead of being run as it.
 - **Desktop app** (`python -m lan_discovery.gui`, or `lan-discovery-gui` once
   installed). PySide6 window with an adapter picker, Scan and Stop, a progress
   bar, a free-text filter and the CLI's six columns. The scan runs in a
